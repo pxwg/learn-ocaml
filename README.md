@@ -10,6 +10,7 @@ opam install 'dune>=3.24.2' yojson uri lwt ocaml-lsp-server
 ./build weave                # 生成可直接用浏览器打开的 index.html
 ./build tangle               # 将代码和示例的 Dune 配置提取到 out/
 opam exec -- dune exec --root out ./first-example/main.exe
+python3 check.py             # 验证示例、渲染器和编辑器集成
 ```
 
 首次打开时，在 Neovim 中确认信任项目配置。也可以打开项目的 `.nvim.lua`，在该缓冲区运行 `:trust` 后重开。用 `:Lit new` 或 `<leader>zn` 新建卡片，用 `:Lit find` 或 `zf` 搜索，用 `:Lit tangle` 提取代码。在代码块里用 `:Lit repl` 或 `<leader>zr` 打开载入当前示例的 utop，用 `:Lit eval` 或 `<leader>ze` 求值当前行或选区，结果显示在浮窗里。两者都使用包含未保存修改的展开代码。Tinymist 和 `nvim` 需要在 `PATH` 中。
