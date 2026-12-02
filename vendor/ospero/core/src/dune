@@ -1,0 +1,5 @@
+(dirs :standard \ dsl)
+
+(library
+ (name ospero_kernel)
+ (private_modules observation_edge_id))

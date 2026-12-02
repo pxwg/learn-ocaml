@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+workspace=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+cd "$workspace"
+exec opam exec -- dune exec --root "$workspace" --no-print-directory ./lit.exe -- "$@" "$workspace"
