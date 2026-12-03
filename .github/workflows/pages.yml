@@ -1,0 +1,58 @@
+name: GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ocaml/setup-ocaml@v3.9.1
+        with:
+          ocaml-compiler: '5.5.1'
+          opam-pin: false
+      - uses: typst-community/setup-typst@v5.3.3
+        with:
+          typst-version: '0.15.1'
+      - name: Install build dependencies
+        run: opam install --yes dune.3.24.2 yojson
+      - name: Build the HTML reader
+        run: |
+          ./build weave
+          test -s index.html
+          mkdir -p "$RUNNER_TEMP/pages"
+          cp index.html "$RUNNER_TEMP/pages/index.html"
+      - name: Upload Pages artifact
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v5.0.0
+        with:
+          path: ${{ runner.temp }}/pages
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5.0.1
