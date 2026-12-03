@@ -334,16 +334,6 @@ section.block > details[open] { margin-bottom: 0.9em; }
 section.block > details[open] > summary { display: block; margin-bottom: 0.35em; }
 :not([data-zk-node]) > section.block:last-child > details,
 [data-zk-node]:last-child > section.block > details { margin-bottom: 0; }
-details[data-zk-level] > summary > header::before {
-  content: "";
-  display: inline-block;
-  margin-right: 0.45em;
-  border: 0.26em solid transparent;
-  border-left-color: var(--zk-muted);
-}
-details[data-zk-level][open] > summary > header::before {
-  transform: rotate(90deg) translateX(0.12em);
-}
 section.block > details > :is([data-zk-main-copy], .mainmatter) {
   margin-top: 0.35em;
   padding-left: 0.25em;
