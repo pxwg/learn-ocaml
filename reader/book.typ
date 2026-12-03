@@ -48,7 +48,12 @@
   body
 }
 
-#let include-note(body) = {
+#let prose-heading(level, body) = {
+  let attrs = if level > 6 { ("aria-level": str(level)) } else { (:) }
+  html.elem("h" + str(calc.clamp(level, 1, 6)), attrs: attrs, body)
+}
+
+#let include-note(level: none, body) = {
   let reference = if body.func() == ref { body } else { body.children.find(it => it.func() == ref) }
   let id = str(reference.target)
   let supplement = reference.fields().at("supplement", default: auto)
@@ -56,17 +61,20 @@
   let summary = reference-text(supplement, title)
   if reader {
     let href = if id == "home" { "#" } else { "#stack=" + id }
+    let heading-level = if level == none { 2 } else { level }
+    let attrs = ("data-embed": id, "data-zk-include": id, "data-zk-level": str(heading-level))
+    if level != none { attrs.insert("data-zk-section", "") }
     html.elem(
       "section",
       attrs: (class: "block", "data-zk-node": id),
       html.elem(
         "details",
-        attrs: ("data-embed": id, "data-zk-include": id, "data-zk-level": "2"),
+        attrs: attrs,
         html.elem(
           "summary",
           html.elem(
             "header",
-            html.elem("h2")[#summary #html.elem(
+            prose-heading(heading-level)[#summary #html.elem(
               "span",
               attrs: (class: "slug"),
               html.elem(

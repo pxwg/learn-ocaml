@@ -162,11 +162,22 @@ let render workspace obs chunks =
     Hashtbl.remove roots id;
     List.filter (Hashtbl.mem roots) prose_order in
   let files = Hashtbl.create 32 in
+  let source_text file =
+    match Hashtbl.find_opt files file with
+    | Some text -> text
+    | None -> let text = read file in Hashtbl.add files file text; text in
   let slice (span : P.span) =
-    let text = match Hashtbl.find_opt files span.file with
-      | Some text -> text
-      | None -> let text = read span.file in Hashtbl.add files span.file text; text in
-    String.sub text span.start (span.stop - span.start) in
+    String.sub (source_text span.file) span.start (span.stop - span.start) in
+  let heading_levels = Hashtbl.create (List.length all_prose) in
+  all_prose |> List.concat_map (fun (vid, _, _) -> definition_spans obs vid)
+  |> List.map (fun (span : P.span) -> span.file) |> dedup
+  |> List.iter (fun file ->
+    let outline = Typst.scan ~file (source_text file) in
+    List.iter (fun heading ->
+      let heading : Typst.heading = heading.Ospero.Syntax.Lang.Card.identity.value in
+      Option.iter (fun (label : _ P.located) ->
+        Hashtbl.replace heading_levels label.value heading.level) heading.label) outline.headings);
+  let heading_level id = Option.value (Hashtbl.find_opt heading_levels id) ~default:1 in
   let slug out id =
     let href = if id = "home" then "#" else "#stack=" ^ id in
     Printf.bprintf out
@@ -194,7 +205,10 @@ let render workspace obs chunks =
       "#html.elem(\"article\")[#html.elem(\"section\", attrs: (\"data-zk-node\": %s))[#html.elem(\"details\", attrs: (open: \"\", \"data-zk-view\": \"preview expand\"))[#html.elem(\"summary\")[#html.elem(\"header\")[#html.elem(\"h1\")[#(%s) "
       (json_string id) (json_string heading_title);
     slug out id;
-    Buffer.add_string out "]]]#html.elem(\"div\", attrs: (\"data-zk-main\": \"\"))[\n";
+    let base_level = heading_level id in
+    Printf.bprintf out
+      "]]]#html.elem(\"div\", attrs: (\"data-zk-main\": \"\"))[\n#show heading: it => prose-heading(it.level - %d + 1, it.body)\n"
+      base_level;
     Option.value (O.body obs vid) ~default:[] |> List.iter (fun (part : _ P.located) ->
       match part.value, part.span with
       | O.Observed.Text text, _ -> Buffer.add_string out text.text
@@ -206,7 +220,9 @@ let render workspace obs chunks =
            | None -> fail "rendered unknown chunk %s" name)
       | O.Observed.Consume (Nested_card cid), _ ->
           Buffer.add_char out '\n';
-          embed out cid;
+          let child = id_name cid in
+          Printf.bprintf out "#include-note(level: %d)[#ref(label(%s))]"
+            (heading_level child - base_level + 1) (json_string child);
           Buffer.add_char out '\n'
       | O.Observed.Consume (Embed_card _), Some span -> Buffer.add_string out (slice span)
       | O.Observed.Consume (Embed_card cid), None -> embed out cid
@@ -221,7 +237,7 @@ let render workspace obs chunks =
     end;
     Buffer.add_string out "]]]\n" in
   let source = Buffer.create 4096 in
-  Buffer.add_string source "#import \"/reader/book.typ\": card-link, card-links, include-note, source-index\n#set text(lang: \"zh\")\n#show heading: it => html.elem(\"h\" + str(calc.min(6, it.level)), it.body)\n#show: card-links\n";
+  Buffer.add_string source "#import \"/reader/book.typ\": card-link, card-links, include-note, prose-heading, source-index\n#set text(lang: \"zh\")\n#show: card-links\n";
   Buffer.add_string source "#html.elem(\"main\", attrs: (class: \"zk-stack\"))[\n#html.elem(\"section\", attrs: (class: \"zk-pane\", \"data-node\": \"home\"))[\n";
   article source home_id "home" title;
   Buffer.add_string source "]\n]\n";

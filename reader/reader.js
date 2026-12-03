@@ -6,14 +6,76 @@
   const hoverable = matchMedia("(hover: hover) and (pointer: fine)");
   const OBSCURE_MARGIN = 80;
 
-  // Canonical immutable snapshots of every card (never inherit live toggle state).
+  const headingSelector = "h1,h2,h3,h4,h5,h6";
+  const headingLevel = heading => Number(heading.getAttribute("aria-level") ?? heading.tagName.slice(1));
+
+  function setHeadingLevel(heading, level) {
+    const tag = "h" + Math.min(6, Math.max(1, level));
+    if (heading.localName !== tag) {
+      const replacement = document.createElement(tag);
+      for (const attr of heading.attributes) replacement.setAttribute(attr.name, attr.value);
+      replacement.append(...heading.childNodes);
+      heading.replaceWith(replacement);
+      heading = replacement;
+    }
+    if (level > 6) heading.setAttribute("aria-level", String(level));
+    else heading.removeAttribute("aria-level");
+  }
+
+  function foldSections(article) {
+    const main = article.querySelector("[data-zk-main]");
+    const sections = [];
+    for (const node of [...main.childNodes]) {
+      const isHeading = node instanceof Element && node.matches(headingSelector);
+      const embed = node instanceof Element && node.matches("section.block")
+        ? node.querySelector(":scope > details[data-embed]") : null;
+      const level = isHeading ? headingLevel(node)
+        : embed?.hasAttribute("data-zk-section") ? Number(embed.dataset.zkLevel) : null;
+      if (level !== null) {
+        while (sections.at(-1)?.level >= level) sections.pop();
+      }
+      const parent = sections.at(-1);
+      if (isHeading) {
+        const section = document.createElement("section");
+        section.className = "block";
+        const details = document.createElement("details");
+        details.dataset.zkLevel = String(level);
+        const summary = document.createElement("summary");
+        const header = document.createElement("header");
+        const body = document.createElement("div");
+        body.className = "mainmatter";
+        node.before(section);
+        header.append(node);
+        summary.append(header);
+        details.append(summary, body);
+        section.append(details);
+        if (parent) parent.body.append(section);
+        sections.push({ level, body });
+      } else if (parent) {
+        if (embed && level === null) {
+          const embedLevel = parent.level + 1;
+          embed.dataset.zkLevel = String(embedLevel);
+          setHeadingLevel(embed.querySelector(headingSelector), embedLevel);
+        }
+        parent.body.append(node);
+      }
+    }
+  }
+
+  // Prepare sections before taking the canonical snapshots for panes and embeds.
   const cards = new Map();
   const homePane = stack.querySelector(":scope > .zk-pane");
-  const homeArticle = homePane?.querySelector(":scope > article")?.cloneNode(true);
-  if (homeArticle) cards.set("home", homeArticle);
+  const homeArticle = homePane?.querySelector(":scope > article");
+  if (homeArticle) {
+    foldSections(homeArticle);
+    cards.set("home", homeArticle.cloneNode(true));
+  }
   for (const template of document.querySelectorAll("template[data-id]")) {
     const article = template.content.firstElementChild;
-    if (article) cards.set(template.dataset.id, article);
+    if (article) {
+      foldSections(article);
+      cards.set(template.dataset.id, article);
+    }
   }
 
   // Manifest emitted by lit_reader.ml for search, titles and metadata.
@@ -95,10 +157,9 @@
     if (!pane || !blockId) return;
     const detail = pane.querySelector(`details[data-block="${CSS.escape(blockId)}"]`);
     if (!detail) return;
-    // Ensure enclosing card details is open too.
-    const outer = detail.closest("section[data-zk-node] > details");
-    if (outer) outer.open = true;
-    detail.open = true;
+    for (let section = detail; section; section = section.parentElement.closest("details")) {
+      section.open = true;
+    }
     pane.querySelectorAll("details.is-target-block").forEach(el => el.classList.remove("is-target-block"));
     detail.classList.add("is-target-block");
     requestAnimationFrame(() => detail.scrollIntoView({ block: "nearest", behavior: "smooth" }));
@@ -220,13 +281,8 @@
     const main = sourceMain.cloneNode(true);
     const delta = Number(details.dataset.zkLevel || 2) - 1;
     if (delta !== 0) {
-      for (const heading of main.querySelectorAll("h1,h2,h3,h4,h5,h6")) {
-        const level = Number(heading.getAttribute("aria-level") ?? heading.tagName.slice(1)) + delta;
-        const replacement = document.createElement(`h${Math.min(6, Math.max(1, level))}`);
-        for (const attr of heading.attributes) replacement.setAttribute(attr.name, attr.value);
-        if (level > 6) replacement.setAttribute("aria-level", String(level));
-        replacement.append(...heading.childNodes);
-        heading.replaceWith(replacement);
+      for (const heading of main.querySelectorAll(headingSelector)) {
+        setHeadingLevel(heading, headingLevel(heading) + delta);
       }
       for (const child of main.querySelectorAll("[data-zk-level]")) {
         child.dataset.zkLevel = String(Number(child.dataset.zkLevel) + delta);
