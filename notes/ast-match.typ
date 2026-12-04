@@ -1,11 +1,11 @@
 #import "../reader/book.typ": card-source, chunk
 #show: card-source
 
-= 语法树与模式匹配 <ast-match>
+= 语法树与模式匹配：例子 <ast-match>
 
 == 语法树的表达 <ast-match:1>
 
-在 @sexp[] 中，我们用 `Atom` 和 `List` 表示其结构。在那里，我们是以 Zettelkasten 为例子进行的。现在用同样的类型表示一门小语言。这门语言有整数、加法和乘法，加法和乘法都恰好有两个操作数。我们挑 `(+ 1 (* 2 3))` 来看，意思是 $1 + 2 times 3$。
+在 @sexp[] 中，我们用 `Atom` 和 `List` 表示其结构，并写成了 @ocaml 类型 @sexp-type。在那里，我们是以 Zettelkasten 为例子进行的。现在用同样的类型表示一门小语言。这门语言有整数、加法和乘法，加法和乘法都恰好有两个操作数。我们挑 `(+ 1 (* 2 3))` 来看，意思是 $1 + 2 times 3$。
 
 #chunk(id: <arithmetic-form>)[
   ```ocaml
@@ -35,7 +35,7 @@
 
 == 从模式里取出子树 <ast-match:2>
 
-怎么把第一棵树变成第二棵树？先看加法分支的模式。根据 @sexp[]的基本设计，列表第一项必须是 `Atom "+"`，第二、三项分别绑定给 `left` 和 `right`，它应该形如 `(+ left right)`，目标是匹配出 `right` 和 `left`。在 OCaml 之中，可以被写成
+怎么识别出某个具有特定@ast-pattern-match[模式]树的对应变量？先看加法分支的模式。根据 @sexp[]的基本设计，列表第一项必须是 `Atom "+"`，第二、三项分别绑定给 `left` 和 `right`，它应该形如 ```lisp (+ @left @right)``` (这事实上是 Lisp 模式匹配的标准写法)，目标是匹配出 `@right` 和 `@left`。在 OCaml 之中，可以被写成
 
 #chunk(id: <add-mode>)[
   ```ocaml
@@ -54,7 +54,7 @@
   ```
 ]
 
-做模式匹配时，把 @arithmetic-form[`form`] 传给函数。左边是单个原子，右边是整棵乘法子树，两边的类型都是 `sexp`。
+做模式匹配时，把 @arithmetic-form[`form`] 传给函数。左边是单个原子，右边是整棵乘法子树，两边的类型都是 `sexp`。这事实上就是树结构的模式匹配。
 
 #chunk(id: <matched-addition>)[
   ```ocaml
@@ -77,7 +77,7 @@
 
 == 运行这两个匹配
 
-下面用 `<<sexp-type>>` 引入 @sexp[] 中定义的类型，再拼上前文的代码块。两个断言分别检查匹配成功时取出的子树和匹配失败时返回的 `None`。
+下面用 @sexp-type 引入 @sexp[] 中定义的类型，再拼上前文的代码块。两个断言分别检查匹配成功时取出的子树和匹配失败时返回的 `None`。
 
 #chunk(id: <ast-match-main>, target: "ast-match/main.ml")[
   ```ocaml
