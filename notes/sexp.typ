@@ -57,3 +57,5 @@ let reference =
     ];
   ]
 ```
+
+这本质上就是将 Lisp 中的 `sexp` 解释成了 @ocaml 中的 @adt。
