@@ -76,14 +76,84 @@
 
 @ast-pattern-match:1[]规定了@ast-pattern-match:1[模式]在 @ocaml 中如何被 @adt @pattern-type[建模]。这本质上是“模式匹配”中的“模式”部分。我们需要找到一种方式，能实际地执行这个“匹配”的过程。
 
-本质上，@add-operands 已经给出了一个标准的函数化实现。但这个实现依赖于特定的@ast-pattern-match:1[模式]行为，因此无法被推广，或者说 @reification。为了解决这个问题，我们需要思考模式匹配的具体实现。其中，数学上，语法树模式匹配函数具有签名 $f: P times T -> op("Option")[C]$，其中 $C$ 是匹配成功时得到的绑定列表，每个绑定由一个名字和一棵输入子树组成，而 $P$ 和 $T$ 分别是@ast-pattern-match:1[模式]和使用 @sexp[]表达的语法树。使用 @ocaml，这个签名就是 ```ocaml Pattern.t -> sexp -> (string * sexp) list option```。
+本质上，@add-operands 已经给出了一个标准的函数化实现。但这个实现依赖于特定的@ast-pattern-match:1[模式]行为，因此无法被推广，或者说 @reification。为了解决这个问题，我们需要思考模式匹配的具体实现。其中，数学上，语法树模式匹配函数具有签名 $f: P times T -> op("Option")[C]$，其中 $C$ 是匹配成功时得到的绑定列表，每个绑定由一个名字和一棵输入子树组成，而 $P$ 和 $T$ 分别是@ast-pattern-match:1[模式]和使用 @sexp[]表达的语法树。
 
-模式匹配需要包含两个过程，刻画匹配成功的条件，以及在成功时如何得到绑定。只要对每一个 @pattern-type 的 @adt variants 都规定这两个过程，就可以构造对应的模式匹配。其中，`Atom` 和 @pattern-type-any[`Any`] 的策略已经被默认确定：`Any` 匹配任意子树，`Atom` 只匹配内容相同的原子，两者成功时都返回空绑定。剩余的自由度是 (以严格匹配为例——这并不是 Tree-Sitter 的匹配策略，只是为了方便建模)
+根据@dsl-intro[]的思想 (虽然我们不会在这里实现它)，我们应该为业务逻辑抽象成类型，这引导我们将 $op("Option")[C]$ 类型化。在 @ocaml 中，我们把 $C$ 对应的类型命名为 `bindings`，把 $op("Option")[C]$ 对应的类型命名为 `match_result`。
+
+#chunk(id: <match-result-type>)[
+  ```ocaml
+  type bindings = (string * sexp) list
+  type match_result = bindings option
+  ```
+]
+
+匹配成功时返回 `Some bindings`，没有绑定时返回 `Some []`。匹配失败时返回 `None`。对应的函数签名是 `Pattern.t -> sexp -> match_result`。
+
+模式匹配需要包含两个过程，刻画匹配成功的条件，以及在成功时如何得到绑定。只要对每一个 @pattern-type 的 @adt variants 都规定这两个过程，就可以构造对应的模式匹配。其中，`Atom` 和 @pattern-type-any[`Any`] 的策略已经被默认确定：`Any` 匹配任意子树，`Atom` 只匹配内容相同的原子，两者成功时都返回空绑定。
+
+#chunk(id: <match-sexp-leaf-cases>)[
+  ```ocaml
+  | Pattern.Any, _ -> Some []
+  | Pattern.Atom expected, Atom actual when String.equal expected actual -> Some []
+  ```
+]
+
+接下来看两条使用子模式的规则。这里以严格的列表匹配为例。`let*` 在这里绑定的是 `Option.bind`，遇到 `None` 就直接返回 `None`，遇到 `Some` 则取出结果继续执行。
 
 - `List [p1; ...; pn]`：把各子模式施加到对应的子树上。输入必须是等长列表，且每一项都匹配成功。成功时，把各项产出的绑定从左到右拼起来。
-- @pattern-type-capture[`Capture (name, p)`]：把@ast-pattern-match:1[模式] `p` 施加到当前子树上，整体的成败由 `p` 决定。成功时，在 `p` 产出的绑定前面加上当前子树的绑定。
+  #chunk(id: <match-sexp-list-case>)[
+    ```ocaml
+    | Pattern.List patterns, List nodes -> match_nodes patterns nodes
+    ```
+  ]
 
-在@ast-pattern-match:3:1[]中，我们将上述规则组织成了具体的代码。
+  `match_node` 遇到两个列表就交给 `match_nodes` 处理子节点。如果只有一边先用完，例如用 `(+ @left @right)` 匹配 `(+ 1)`，就会返回 `None`。这个失败沿着 `let*` 传回去，所以先前取到的 `left` 也不会出现在结果里。
+  #chunk(id: <match-sexp-nodes>)[
+    ```ocaml
+    and match_nodes patterns nodes =
+      match patterns, nodes with
+      | [], [] -> Some []
+      | pattern :: patterns, node :: nodes ->
+          let* first = match_node pattern node in
+          let* rest = match_nodes patterns nodes in
+          Some (first @ rest)
+      | _ -> None
+    ```
+  ]
+- @pattern-type-capture[`Capture (name, p)`]：把@ast-pattern-match:1[模式] `p` 施加到当前子树上，整体的成败由 `p` 决定。成功时，在 `p` 产出的绑定前面加上当前子树的绑定。
+  #chunk(id: <match-sexp-capture-case>)[
+    ```ocaml
+    | Pattern.Capture (name, inner), node ->
+        let* captures = match_node inner node in
+        Some ((name, node) :: captures)
+    ```
+  ]
+
+将这些分支组装成 `match_node`。其余情况匹配失败。
+
+#chunk(id: <match-sexp-node>)[
+  ```ocaml
+  let rec match_node (pattern : Pattern.t) (input : sexp) =
+    match pattern, input with
+    <<match-sexp-leaf-cases>>
+    <<match-sexp-list-case>>
+    <<match-sexp-capture-case>>
+    | _ -> None
+  ```
+]
+
+`match_sexp` 把 `match_node` 和 `match_nodes` 组织成一组互相递归的函数。它接收一个模式和一棵输入树，从根节点开始匹配，最终返回 @match-result-type[`match_result`]。这个函数的实现如下：
+
+#chunk(id: <match-sexp>)[
+  ```ocaml
+  let match_sexp : Pattern.t -> sexp -> match_result =
+    let ( let* ) = Option.bind in
+    <<match-sexp-node>>
+    <<match-sexp-nodes>>
+    in
+    match_node
+  ```
+]
 
 == 回到例子 <ast-pattern-match:3>
 
@@ -101,18 +171,6 @@
       Pattern.Capture ("left", Pattern.Any);
       Pattern.Capture ("right", Pattern.Any);
     ]
-  ```
-]
-
-`match_sexp` 接收一个模式和一棵输入树。匹配成功时返回 `Some bindings`，其中每个绑定都是一个名字和一棵 `sexp` 子树。没有捕捉的模式也可以匹配成功，此时得到 `Some []`。整个匹配失败时得到 `None`。
-#chunk(id: <match-sexp>)[
-  ```ocaml
-  let match_sexp =
-    let ( let* ) = Option.bind in
-    <<match-sexp-node>>
-    <<match-sexp-nodes>>
-    in
-    match_node
   ```
 ]
 
@@ -157,7 +215,7 @@
 
 === 展开并运行示例
 
-输出目标从 @sexp[] 展开 @sexp-type，从 @ast-match[] 展开 @arithmetic-form，再拼入本卡定义的模式类型、匹配器和示例。三个断言分别检查整棵子树的捕捉、操作数缺失时的失败，以及嵌套模式取出的两个因子。
+输出目标从 @sexp[]展开 @sexp-type，从@ast-match[]展开 @arithmetic-form，再拼入本卡定义的模式类型、匹配结果类型、匹配器和示例。三个断言分别检查整棵子树的捕捉、操作数缺失时的失败，以及嵌套模式取出的两个因子。
 
 #chunk(id: <ast-pattern-match-main>, target: "ast-pattern-match/main.ml")[
   ```ocaml
@@ -165,6 +223,7 @@
   <<pattern-type>>
   <<arithmetic-form>>
   <<addition-pattern>>
+  <<match-result-type>>
   <<match-sexp>>
   <<match-addition-pattern>>
   <<addition-with-product>>
@@ -195,44 +254,3 @@
 ./build tangle
 opam exec -- dune exec --root out ./ast-pattern-match/main.exe
 ```
-
-=== 实现细节：匹配器如何解释模式 <ast-pattern-match:3:1>
-
-我们在这里解释具有严格匹配策略的@ast-pattern-match:2[]的实现思想。@match-sexp[`match_sexp`] 从输入树的根开始。它把模式树和输入树当前位置的两个节点交给 `match_node`，由模式的构造器决定这一层要做什么。
-
-`let*` 在这里绑定的是 `Option.bind`。例如 `let* captures = match_node inner node in ...` 会在结果为 `Some captures` 时继续执行后面的代码，遇到 `None` 就直接返回 `None`。
-
-==== 匹配一个节点
-
-`Any` 和匹配成功的 `Atom` 都返回 `Some []`。例如 `Pattern.Atom "+"` 匹配 `Atom "+"` 时，只检查了内容，没有产生绑定。`Capture (name, inner)` 先在同一个节点上匹配 `inner`，再把 `(name, node)` 放到内部捕捉的前面。于是 `Capture ("right", Any)` 匹配 `(* 2 3)` 时，会把整棵乘法子树绑定给 `right`。遇到列表时，`match_node` 交给 `match_nodes` 处理子节点。
-
-#chunk(id: <match-sexp-node>)[
-  ```ocaml
-  let rec match_node (pattern : Pattern.t) (input : sexp) =
-    match pattern, input with
-    | Pattern.Any, _ -> Some []
-    | Pattern.Atom expected, Atom actual when String.equal expected actual -> Some []
-    | Pattern.List patterns, List nodes -> match_nodes patterns nodes
-    | Pattern.Capture (name, inner), node ->
-        let* captures = match_node inner node in
-        Some ((name, node) :: captures)
-    | _ -> None
-  ```
-]
-
-==== 逐项匹配两个列表
-
-`match_nodes` 用 `match_node` 匹配两个列表的第一项，再递归匹配余下的项。两部分都成功时，`first @ rest` 按从左到右的顺序合并绑定。两个列表同时用完时，返回 `Some []`，表示余下部分已经匹配完毕。如果只有一边先用完，例如用 `(+ @left @right)` 匹配 `(+ 1)`，就会返回 `None`。这个失败沿着 `let*` 传回去，所以先前取到的 `left` 也不会出现在结果里。
-
-#chunk(id: <match-sexp-nodes>)[
-  ```ocaml
-  and match_nodes patterns nodes =
-    match patterns, nodes with
-    | [], [] -> Some []
-    | pattern :: patterns, node :: nodes ->
-        let* first = match_node pattern node in
-        let* rest = match_nodes patterns nodes in
-        Some (first @ rest)
-    | _ -> None
-  ```
-]
