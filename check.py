@@ -36,6 +36,7 @@ class Reader(HTMLParser):
         self.blocks = {}
         self.targets = {}
         self.links = set()
+        self.embeds = set()
         self.block_owners = {}
         self.card = "home"
         self.block = None
@@ -66,7 +67,9 @@ class Reader(HTMLParser):
                 self.blocks[self.block].append((True, (target, attrs["data-padding"])))
                 self.splice = True
         if "data-embed" in attrs:
-            self.links.add((attrs["data-embed"], None))
+            self.embeds.add((attrs["data-embed"], None))
+        if "data-embed-block" in attrs:
+            self.embeds.add((attrs["data-embed-card"], attrs["data-embed-block"]))
         if "data-lit-chunk" in attrs:
             raise ValueError("chunk placeholder survived weave")
 
@@ -85,7 +88,7 @@ class Reader(HTMLParser):
             self.blocks[self.block].append((False, data))
 
     def check(self, expected):
-        for card, block in self.links:
+        for card, block in self.links | self.embeds:
             if card not in self.cards or (block is not None and self.block_owners.get(block) != card):
                 raise ValueError(f"dangling reader link: {card}, {block}")
 
@@ -112,7 +115,11 @@ def check_indentation(workspace):
     notes = workspace / "notes"
     notes.mkdir(parents=True)
     shutil.copytree(ROOT / "reader", workspace / "reader")
-    (workspace / "index.typ").write_text("= Guide <home>\n")
+    (workspace / "index.typ").write_text('''= Guide <home>
+
+#include-note[@leaf]
+#include-note[@indentation]
+''')
     source = notes / "indentation.typ"
     fixture = '''#import "../reader/book.typ": chunk
 
@@ -163,6 +170,10 @@ def check_indentation(workspace):
     book.feed((workspace / "index.html").read_text())
     book.close()
     book.check(expected)
+    if ("indentation", "leaf") not in book.embeds or ("indentation", "leaf") not in book.links:
+        raise ValueError("embedded chunk must point to its original block")
+    if ("indentation", None) not in book.embeds:
+        raise ValueError("missing prose embed")
 
     for original, replacement, message in (
         ("  let answer =", " let answer =", "code line starts to the left of its fence"),

@@ -65,9 +65,12 @@ let owner obs id =
   | Some (Some generation) -> generation.source
   | _ -> fail "chunk %s has no owning card" (id_name id)
 
-let chunk_typst out obs splices card =
+let chunk_typst ~embedded out obs splices card =
   let id = id_name card.id in
-  let summary = Option.value card.target ~default:id in
+  let label = Option.value card.target ~default:id in
+  let summary =
+    if embedded then Printf.sprintf "#card-link(label(%s), %s)" (json_string id) (json_string label)
+    else "#(" ^ json_string label ^ ")" in
   let meta = match card.target with
     | Some _ -> "tangle · " ^ card.language
     | None -> card.language in
@@ -84,22 +87,25 @@ let chunk_typst out obs splices card =
           owner_card block owner_card block pad pad block in
         Hashtbl.add splices k link;
         Printf.bprintf raw_buf "LITSPLICE%dEND\n" k) card.pieces;
-  let attrs = match card.target with
-    | Some path -> Printf.sprintf "(class: \"code\", open: \"\", \"data-block\": %s, \"data-target\": %s, \"data-lang\": %s)"
-        (json_string id) (json_string path) (json_string card.language)
-    | None -> Printf.sprintf "(class: \"code\", open: \"\", \"data-block\": %s, \"data-lang\": %s)"
-        (json_string id) (json_string card.language) in
+  let block_attrs =
+    if embedded then
+      Printf.sprintf "\"data-embed-block\": %s, \"data-embed-card\": %s"
+        (json_string id) (json_string (id_name (owner obs card.id)))
+    else Printf.sprintf "\"data-block\": %s" (json_string id) in
+  let target_attr = match card.target with
+    | Some path -> Printf.sprintf ", \"data-target\": %s" (json_string path)
+    | None -> "" in
+  let attrs = Printf.sprintf "(class: \"code\", open: \"\", %s, \"data-lang\": %s%s)"
+    block_attrs (json_string card.language) target_attr in
   Printf.bprintf out
-    "#html.elem(\"details\", attrs: %s)[#html.elem(\"summary\")[#html.elem(\"span\", attrs: (class: \"code-name\"), %s)#html.elem(\"span\", attrs: (class: \"code-meta\"), %s)]#raw(lang: %s, block: true, %s)]"
-    attrs (json_string summary) (json_string meta) (json_string card.language) (json_string (Buffer.contents raw_buf))
+    "#html.elem(\"details\", attrs: %s)[#html.elem(\"summary\")[#html.elem(\"span\", attrs: (class: \"code-name\"))[%s]#html.elem(\"span\", attrs: (class: \"code-meta\"), %s)]#raw(lang: %s, block: true, %s)]"
+    attrs summary (json_string meta) (json_string card.language) (json_string (Buffer.contents raw_buf))
 
 let render workspace obs chunks =
   let graph = O.graph obs in
   let vertices = Graph.vertices graph in
-  let titles = Hashtbl.create (List.length vertices) in
   let registry = vertices |> List.map (fun (v : _ Graph.note Graph.vertex) ->
     let id = id_name v.id in
-    Hashtbl.replace titles id v.note.title.text;
     let card, block = match v.note.metadata with
       | Ok (Some _) -> id_name (owner obs v.id), `String id
       | _ -> id, `Null in
@@ -136,7 +142,7 @@ let render workspace obs chunks =
     let graph_edges = Graph.edges graph |> List.filter_map (fun (e : relation Graph.edge) ->
       let s = prose_owner e.source and t = prose_owner e.target in
       if s <> t && Hashtbl.mem prose_set s && Hashtbl.mem prose_set t then
-        Some (s, t, e.relation = Embed)
+        Some (s, t, e.relation = Embed && Hashtbl.mem prose_set (id_name e.target))
       else None) in
     let nested_edges = all_prose |> List.filter_map (fun (vid, id, _) ->
       match O.generated_from obs vid with
@@ -184,12 +190,7 @@ let render workspace obs chunks =
       "#html.elem(\"span\", attrs: (class: \"slug\"))[#html.elem(\"span\", attrs: (class: \"zk-link\", \"data-zk-source\": %s, \"data-zk-target\": %s))[#html.elem(\"a\", attrs: (href: %s, \"data-card\": %s), %s)]]"
       (json_string id) (json_string id) (json_string href) (json_string id) (json_string ("[" ^ id ^ "]")) in
   let embed_id out id =
-    let target_title = Option.value (Hashtbl.find_opt titles id) ~default:id in
-    Printf.bprintf out
-      "#html.elem(\"section\", attrs: (class: \"block\", \"data-zk-node\": %s))[#html.elem(\"details\", attrs: (\"data-embed\": %s, \"data-zk-include\": %s, \"data-zk-level\": \"2\"))[#html.elem(\"summary\")[#html.elem(\"header\")[#html.elem(\"h2\")[#(%s) "
-      (json_string id) (json_string id) (json_string id) (json_string target_title);
-    slug out id;
-    Buffer.add_string out "]]]]]" in
+    Printf.bprintf out "#include-note[#ref(label(%s))]" (json_string id) in
   let embed out target = embed_id out (id_name target) in
   let backmatter_group out heading ids =
     if ids <> [] then begin
@@ -216,7 +217,7 @@ let render workspace obs chunks =
       | O.Observed.Consume (Chunk_ref cid), _ ->
           let name = id_name cid in
           (match Hashtbl.find_opt chunks_by_id name with
-           | Some card -> chunk_typst out obs splices card
+           | Some card -> chunk_typst ~embedded:false out obs splices card
            | None -> fail "rendered unknown chunk %s" name)
       | O.Observed.Consume (Nested_card cid), _ ->
           Buffer.add_char out '\n';
@@ -224,8 +225,11 @@ let render workspace obs chunks =
           Printf.bprintf out "#include-note(level: %d)[#ref(label(%s))]"
             (heading_level child - base_level + 1) (json_string child);
           Buffer.add_char out '\n'
-      | O.Observed.Consume (Embed_card _), Some span -> Buffer.add_string out (slice span)
-      | O.Observed.Consume (Embed_card cid), None -> embed out cid
+      | O.Observed.Consume (Embed_card cid), span ->
+          (match Hashtbl.find_opt chunks_by_id (id_name cid), span with
+           | Some card, _ -> chunk_typst ~embedded:true out obs splices card
+           | None, Some span -> Buffer.add_string out (slice span)
+           | None, None -> embed out cid)
       | O.Observed.Consume (Link_ref _), Some span -> Buffer.add_string out (slice span)
       | O.Observed.Consume (Link_ref cid), None ->
           Printf.bprintf out "#card-link(label(%s), auto)" (json_string (id_name cid)));

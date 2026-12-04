@@ -155,7 +155,7 @@
   let highlightTimer;
   function revealBlock(pane, blockId) {
     if (!pane || !blockId) return;
-    const detail = pane.querySelector(`details[data-block="${CSS.escape(blockId)}"]`);
+    const detail = pane.querySelector(`details[data-block="${CSS.escape(blockId)}"]:not([data-zk-main-copy] *)`);
     if (!detail) return;
     for (let section = detail; section; section = section.parentElement.closest("details")) {
       section.open = true;

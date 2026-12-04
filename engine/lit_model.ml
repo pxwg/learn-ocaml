@@ -383,14 +383,8 @@ let title obs id =
   Graph.find_vertex (O.graph obs) id |> Option.map (fun (v : _ Graph.note Graph.vertex) -> v.note.title.text)
 
 let problems obs diagnostics =
-  let invalid_embed (reference : _ O.reference) =
-    match reference.edges, Graph.find_vertex (O.graph obs) reference.target.value with
-    | [{ Graph.relation = Embed; _ }], Some { note = { metadata = Ok (Some _); _ }; _ } ->
-        Some (reference.target.span, "include-note needs a prose card")
-    | _ -> None in
   let issues = List.map (fun (d : Frontend.Diagnostic.t) -> d.span, diagnostic_text d) diagnostics
-    @ List.concat_map issue_messages (O.issues obs)
-    @ List.filter_map invalid_embed (O.references obs) in
+    @ List.concat_map issue_messages (O.issues obs) in
   if issues <> [] then issues else
   try ignore (validate (code_cards obs)); [] with
   | Invalid_code (id, message) -> [List.nth_opt (definition_spans obs id) 0, message]
