@@ -162,7 +162,10 @@ html kbd {
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
+.zk-stack::-webkit-scrollbar { display: none; }
 
 /* Panes stick at `i × spine` on the left and, when scrolled back, pile up as
    spines on the right: pane i keeps `(n − i) × spine` of the right edge. */
@@ -173,11 +176,14 @@ html .zk-pane {
   flex: 0 0 var(--zk-pane);
   height: 100%;
   overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   background: var(--zk-paper);
   border-left: 1px solid var(--zk-rule);
   transition: box-shadow 100ms linear, opacity 75ms linear,
     transform 200ms cubic-bezier(0.19, 1, 0.22, 1);
 }
+html .zk-pane::-webkit-scrollbar { display: none; }
 html .zk-pane:first-child { border-left: 0; }
 html .zk-pane.is-overlay { box-shadow: 0 0 24px 2px rgba(0, 0, 0, 0.08); }
 html .zk-pane.is-hidden { opacity: 0; transform: scale(0.95); pointer-events: none; }
@@ -428,16 +434,17 @@ thead th {
 }
 tbody tr + tr td { border-top: 1px solid var(--zk-rule); }
 
-/* Math (Typst native MathML + optional MathJax) */
-math { font-size: 1.06em; color: var(--zk-ink); }
-math[display="block"] {
-  display: block;
-  margin: var(--zk-half-leading) 0;
-  overflow-x: auto;
-  overflow-y: hidden;
+/* MathJax Pagella */
+[data-zk-node] mjx-container[jax="CHTML"] {
+  font-size: 1.04em;
+  color: var(--zk-ink);
+  letter-spacing: 0;
 }
-html mrow:hover { background-color: transparent; }
-[data-zk-node] p:has(+ :is(math[display="block"], ul, ol)) { margin-bottom: 0.25em; }
+[data-zk-node] mjx-container[jax="CHTML"]:not([display="true"]) { line-height: 0; }
+[data-zk-node] mjx-container[jax="CHTML"][display="true"] {
+  margin: var(--zk-half-leading) 0;
+}
+[data-zk-node] p:has(+ :is(mjx-container[display="true"], ul, ol)) { margin-bottom: 0.25em; }
 
 /* Code and preformatted blocks */
 html code, html pre {
@@ -698,6 +705,229 @@ html .zk-palette .empty {
   cursor: default;
 }
 
+/* ---- Archival letterpress scrollbars ------------------------------------- */
+
+.zk-rail {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 320ms ease;
+}
+.zk-rail.is-overflow.is-scrolling,
+.zk-rail.is-overflow.is-near,
+.zk-rail.is-overflow:hover,
+.zk-rail.is-overflow.is-dragging {
+  opacity: 1;
+  transition: opacity 140ms ease;
+}
+.zk-rail-hit {
+  position: absolute;
+  pointer-events: none;
+  cursor: pointer;
+  touch-action: none;
+}
+.zk-rail.is-overflow .zk-rail-hit { pointer-events: auto; }
+.zk-rail-track {
+  position: absolute;
+  background: rgba(13, 13, 13, 0.08);
+  transition: background-color 140ms ease;
+}
+.zk-rail:hover .zk-rail-track,
+.zk-rail.is-dragging .zk-rail-track {
+  background: rgba(13, 13, 13, 0.14);
+}
+.zk-rail-thumb {
+  position: absolute;
+  background: rgba(13, 13, 13, 0.5);
+  border-radius: 0;
+  will-change: transform;
+}
+
+/* Horizontal stack navigation rail */
+.zk-rail-x {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10;
+  height: 22px;
+  background: linear-gradient(to top, rgba(255, 255, 255, 0.92) 55%, rgba(255, 255, 255, 0));
+}
+.zk-rail-x .zk-rail-hit { inset: 0 16px; }
+.zk-rail-x .zk-rail-track {
+  left: 0;
+  right: 0;
+  bottom: 7px;
+  height: 1px;
+}
+.zk-rail-x .zk-rail-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.zk-rail-x .zk-rail-tick {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  height: 5px;
+  transform: translate(-50%, -50%);
+  background: rgba(13, 13, 13, 0.2);
+}
+.zk-rail-x .zk-rail-thumb {
+  top: 50%;
+  left: 0;
+  height: 1.5px;
+  width: var(--zk-size, 0px);
+  transform: translate3d(var(--zk-pos, 0px), -50%, 0);
+  transition: height 140ms ease, background-color 140ms ease;
+}
+.zk-rail-x:hover .zk-rail-thumb {
+  height: 2.5px;
+  background: rgba(13, 13, 13, 0.78);
+}
+.zk-rail-x.is-dragging .zk-rail-thumb {
+  height: 2.5px;
+  background: var(--zk-ink);
+}
+
+/* Vertical pane rail (scoped inside each sticky pane, whisper-quiet) */
+.zk-rail-y {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  height: 0;
+  overflow: visible;
+}
+.zk-rail-y .zk-rail-hit {
+  top: 14px;
+  right: 0;
+  width: 18px;
+  height: var(--zk-rail-h, 0px);
+}
+.zk-rail-y .zk-rail-track {
+  top: 0;
+  bottom: 0;
+  right: 7px;
+  width: 1px;
+  background: rgba(13, 13, 13, 0.05);
+}
+.zk-rail-y:hover .zk-rail-track,
+.zk-rail-y.is-dragging .zk-rail-track {
+  background: var(--zk-rule);
+}
+.zk-rail-y .zk-rail-thumb {
+  left: 50%;
+  top: 0;
+  width: 1.5px;
+  height: var(--zk-size, 0px);
+  background: rgba(13, 13, 13, 0.24);
+  transform: translate3d(-50%, var(--zk-pos, 0px), 0);
+  transition: width 140ms ease, background-color 140ms ease;
+}
+.zk-rail-y:hover .zk-rail-thumb {
+  width: 2.5px;
+  background: rgba(13, 13, 13, 0.5);
+}
+.zk-rail-y.is-dragging .zk-rail-thumb {
+  width: 2.5px;
+  background: rgba(13, 13, 13, 0.75);
+}
+.zk-pane.is-obscured > .zk-rail-y,
+.zk-pane.is-obscured > .zk-rail-y .zk-rail-hit {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+html.zk-rail-dragging,
+html.zk-rail-dragging * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  cursor: grabbing !important;
+}
+
+/* Secondary scrollable containers: hairline ink scrollbar on hover */
+html .zk-preview,
+html .zk-palette ul,
+html pre,
+[data-zk-node] mjx-container[jax="CHTML"][display="true"],
+[data-zk-node] :is(.zk-frame, div[style^="text-align"]):has(> svg),
+math[display="block"] {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+html .zk-preview:hover,
+html .zk-palette ul:hover,
+html .zk-palette ul:focus-within,
+html pre:hover,
+[data-zk-node] mjx-container[jax="CHTML"][display="true"]:hover,
+[data-zk-node] :is(.zk-frame, div[style^="text-align"]):has(> svg):hover,
+math[display="block"]:hover {
+  scrollbar-color: var(--zk-faint) transparent;
+}
+html .zk-preview::-webkit-scrollbar,
+html .zk-palette ul::-webkit-scrollbar,
+html pre::-webkit-scrollbar,
+[data-zk-node] mjx-container[jax="CHTML"][display="true"]::-webkit-scrollbar,
+[data-zk-node] :is(.zk-frame, div[style^="text-align"]):has(> svg)::-webkit-scrollbar,
+math[display="block"]::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+html .zk-preview::-webkit-scrollbar-track,
+html .zk-palette ul::-webkit-scrollbar-track,
+html pre::-webkit-scrollbar-track,
+[data-zk-node] mjx-container[jax="CHTML"][display="true"]::-webkit-scrollbar-track,
+[data-zk-node] :is(.zk-frame, div[style^="text-align"]):has(> svg)::-webkit-scrollbar-track,
+math[display="block"]::-webkit-scrollbar-track,
+html .zk-preview::-webkit-scrollbar-corner,
+html .zk-palette ul::-webkit-scrollbar-corner,
+html pre::-webkit-scrollbar-corner,
+[data-zk-node] mjx-container[jax="CHTML"][display="true"]::-webkit-scrollbar-corner,
+[data-zk-node] :is(.zk-frame, div[style^="text-align"]):has(> svg)::-webkit-scrollbar-corner,
+math[display="block"]::-webkit-scrollbar-corner {
+  background: transparent;
+}
+html .zk-preview::-webkit-scrollbar-thumb,
+html .zk-palette ul::-webkit-scrollbar-thumb,
+html pre::-webkit-scrollbar-thumb,
+[data-zk-node] mjx-container[jax="CHTML"][display="true"]::-webkit-scrollbar-thumb,
+[data-zk-node] :is(.zk-frame, div[style^="text-align"]):has(> svg)::-webkit-scrollbar-thumb,
+math[display="block"]::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: 0;
+}
+html .zk-preview:hover::-webkit-scrollbar-thumb,
+html .zk-palette ul:hover::-webkit-scrollbar-thumb,
+html pre:hover::-webkit-scrollbar-thumb,
+[data-zk-node] mjx-container[jax="CHTML"][display="true"]:hover::-webkit-scrollbar-thumb,
+[data-zk-node] :is(.zk-frame, div[style^="text-align"]):has(> svg):hover::-webkit-scrollbar-thumb,
+math[display="block"]:hover::-webkit-scrollbar-thumb {
+  background-color: var(--zk-faint);
+}
+html .zk-preview::-webkit-scrollbar-thumb:hover,
+html .zk-palette ul::-webkit-scrollbar-thumb:hover,
+html pre::-webkit-scrollbar-thumb:hover,
+[data-zk-node] mjx-container[jax="CHTML"][display="true"]::-webkit-scrollbar-thumb:hover,
+[data-zk-node] :is(.zk-frame, div[style^="text-align"]):has(> svg)::-webkit-scrollbar-thumb:hover,
+math[display="block"]::-webkit-scrollbar-thumb:hover {
+  background-color: var(--zk-ink);
+  border-width: 1.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zk-rail,
+  .zk-rail-track,
+  .zk-rail-thumb {
+    transition: none !important;
+  }
+}
+
+@media print {
+  .zk-rail { display: none !important; }
+}
+
 /* ---- Responsive (narrow screens) ----------------------------------------- */
 
 @media (max-width: 800px) {
@@ -721,7 +951,7 @@ html .zk-palette .empty {
     border: 0;
     background: var(--zk-paper);
   }
-  .zk-pane:not(:last-child), .zk-spine { display: none !important; }
+  .zk-pane:not(:last-child), .zk-spine, .zk-rail { display: none !important; }
   .zk-pane.is-obscured > article { opacity: 1; pointer-events: auto; }
   html .zk-pane > article { padding: 20px 20px 3rem; }
 }

@@ -42,23 +42,32 @@ let dedup items =
     if Hashtbl.mem seen item then false
     else (Hashtbl.add seen item (); true)) items
 
-(* Ask Typst to render each original file in its own scope, with the book's
-   show rule surrounding the result. The generated document uses stdin and
-   can resolve each file's imports relative to that file. *)
-let compile workspace registry source =
-  let input = Filename.temp_file "lit-reader" ".typ" in
+let run_filter argv source error =
+  let input = Filename.temp_file "lit-reader" ".in" in
   let output = Filename.temp_file "lit-reader" ".html" in
   Fun.protect ~finally:(fun () -> Sys.remove input; Sys.remove output) (fun () ->
     Out_channel.with_open_bin input (fun oc -> output_string oc source);
     let input_fd = Unix.openfile input [Unix.O_RDONLY] 0 in
     let output_fd = Unix.openfile output [Unix.O_WRONLY; Unix.O_TRUNC] 0 in
-    let argv = [|"typst"; "compile"; "--root"; workspace; "--features"; "html";
-      "--format"; "html"; "--input"; "lit-registry=" ^ registry; "-"; "-"|] in
     let pid = Fun.protect ~finally:(fun () -> Unix.close input_fd; Unix.close output_fd)
-      (fun () -> Unix.create_process "typst" argv input_fd output_fd Unix.stderr) in
+      (fun () -> Unix.create_process argv.(0) argv input_fd output_fd Unix.stderr) in
     match Unix.waitpid [] pid with
     | _, Unix.WEXITED 0 -> read output
-    | _ -> fail "Typst could not render the book")
+    | _ -> fail "%s" error)
+
+(* Typst renders imported cards in their original scope. *)
+let compile workspace registry source =
+  let argv = [|"typst"; "compile"; "--root"; workspace; "--features"; "html";
+    "--format"; "html"; "--input"; "lit-registry=" ^ registry; "-"; "-"|] in
+  run_filter argv source "Typst could not render the book"
+
+let typeset_math reader_dir html =
+  match Str.search_forward (Str.regexp {|<math[ >]|}) html 0 with
+  | exception Not_found -> html
+  | _ ->
+    let script = Filename.concat reader_dir "typeset_math.mjs" in
+    run_filter [|"node"; script|] html
+      "MathJax could not render the book. Install Reader dependencies with npm ci --prefix reader."
 
 let owner obs id =
   match O.generated_from obs id with
@@ -249,7 +258,8 @@ let render workspace obs chunks =
     Printf.bprintf source "#html.elem(\"template\", attrs: (\"data-id\": %s))[\n" (json_string id);
     article source vid id card_title;
     Buffer.add_string source "]\n") notes;
-  let html = compile workspace registry (Buffer.contents source) in
+  let reader_dir = Filename.concat workspace "reader" in
+  let html = compile workspace registry (Buffer.contents source) |> typeset_math reader_dir in
   let splice_re = Str.regexp {|\(<span[^>]*>\|<strong>\|<em>\)*LITSPLICE\([0-9]+\)END\(</span>\|</strong>\|</em>\)*|} in
   let html = Str.global_substitute splice_re (fun html ->
     let k = int_of_string (Str.matched_group 2 html) in
@@ -282,7 +292,6 @@ let render workspace obs chunks =
         "target", (match card.target with Some p -> `String p | None -> `Null);
       ]) chunks in
     `List (prose_items @ chunk_items) in
-  let reader_dir = Filename.concat workspace "reader" in
   let assets name = read (Filename.concat reader_dir name) in
   let css = inline_fonts reader_dir (assets "reader.css") in
   let replace tag text html = Str.replace_first (Str.regexp_string tag) text html in

@@ -2,12 +2,13 @@
 
 在 `notes/` 里写 Typst 卡片。`index.typ` 是导览页，网页会自动列出卡片。每张卡片用形如 `= 标题 <card-id>` 的标题声明 ID，可用 `@card-id` 引用。`#chunk` 声明代码块，`target` 指定输出路径，`<<id>>` 展开其他代码块。见 [第一个 OCaml 示例](notes/first-example.typ)。
 
-需要 OCaml 5.5.1、opam 和支持 HTML 导出的 Typst CLI。Neovim 编辑集成还使用 Tinymist 和 OCaml LSP。
+需要 OCaml 5.5.1、opam 和支持 HTML 导出的 Typst CLI。生成网页还需要 Node.js 24 和 npm。Neovim 编辑集成使用 Tinymist 和 OCaml LSP。
 
 ```sh
 opam install 'dune>=3.24.2' yojson uri lwt ocaml-lsp-server
 ./edit                       # 打开导览页，也可传入 notes/ 下的文件
-./build weave                # 生成可直接用浏览器打开的 index.html
+npm ci --prefix reader       # 安装构建时使用的 MathJax 和 Pagella 字体
+./build weave                # 生成可离线打开的 index.html
 ./build tangle               # 将代码和示例的 Dune 配置提取到 out/
 opam exec -- dune exec --root out ./first-example/main.exe
 python3 check.py             # 验证示例、渲染器和编辑器集成

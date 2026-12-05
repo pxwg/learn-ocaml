@@ -28,8 +28,15 @@ jobs:
       - uses: typst-community/setup-typst@v5.3.3
         with:
           typst-version: '0.15.1'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: reader/package-lock.json
       - name: Install build dependencies
-        run: opam install --yes dune.3.24.2 yojson
+        run: |
+          opam install --yes dune.3.24.2 yojson
+          npm ci --prefix reader
       - name: Build the HTML reader
         run: |
           ./build weave

@@ -111,10 +111,19 @@ class Reader(HTMLParser):
         compare("HTML", {path: expand(key, set()).encode() for key, path in self.targets.items()}, expected)
 
 
+def copy_reader(workspace):
+    source = ROOT / "reader"
+    target = workspace / "reader"
+    shutil.copytree(source, target, ignore=shutil.ignore_patterns("node_modules"))
+    packages = source / "node_modules"
+    if packages.is_dir():
+        (target / "node_modules").symlink_to(packages, target_is_directory=True)
+
+
 def check_indentation(workspace):
     notes = workspace / "notes"
     notes.mkdir(parents=True)
-    shutil.copytree(ROOT / "reader", workspace / "reader")
+    copy_reader(workspace)
     (workspace / "index.typ").write_text('''= Guide <home>
 
 #include-note[@leaf]
@@ -124,6 +133,10 @@ def check_indentation(workspace):
     fixture = '''#import "../reader/book.typ": chunk
 
 = Indentation <indentation>
+
+An inline fraction $x/2$.
+
+$ cases(x & "if" x > 0, 0 & "otherwise") $
 
 #chunk(id: <leaf>)[
   ```ocaml
@@ -166,8 +179,15 @@ def check_indentation(workspace):
     run(*LIT, "tangle", workspace)
     compare("indentation", tree(workspace / "out"), expected)
     run(*LIT, "weave", workspace)
+    html = (workspace / "index.html").read_text()
+    if (html.count('<mjx-container class="MathJax" jax="CHTML"') != 2
+            or html.count("<mjx-assistive-mml") != 2
+            or '<style data-zk-math>' not in html
+            or 'font-family: MJX-GP-' not in html
+            or '__PAGELLA_FONTS__' in html):
+        raise ValueError("expected inline and display MathJax with embedded Pagella fonts")
     book = Reader()
-    book.feed((workspace / "index.html").read_text())
+    book.feed(html)
     book.close()
     book.check(expected)
     if ("indentation", "leaf") not in book.embeds or ("indentation", "leaf") not in book.links:
@@ -234,7 +254,7 @@ def check_toplevel(workspace):
         return
     notes = workspace / "notes"
     notes.mkdir(parents=True)
-    shutil.copytree(ROOT / "reader", workspace / "reader")
+    copy_reader(workspace)
     (workspace / "index.typ").write_text("= Guide <home>\n")
     (notes / "demo.typ").write_text('''= Toplevel <demo>
 
@@ -266,7 +286,7 @@ def check_toplevel(workspace):
 
 def check_notes(workspace):
     shutil.copytree(ROOT / "notes", workspace / "notes")
-    shutil.copytree(ROOT / "reader", workspace / "reader")
+    copy_reader(workspace)
     shutil.copyfile(ROOT / "index.typ", workspace / "index.typ")
     run("typst", "compile", "--root", workspace, workspace / "index.typ", workspace / "standalone.pdf")
     run(*LIT, "tangle", workspace)

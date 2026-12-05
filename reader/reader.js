@@ -137,6 +137,9 @@
     });
   }
 
+  const paneRailCleanups = new WeakMap();
+  let stackRail;
+
   function decorate(pane) {
     if (pane.querySelector(":scope > .zk-spine")) return;
     const spine = document.createElement("button");
@@ -146,6 +149,7 @@
     spine.textContent = titleOf(pane.dataset.node || "", pane);
     spine.addEventListener("click", () => focusPane(pane));
     pane.prepend(spine);
+    attachPaneRail(pane, spine);
   }
 
   function reveal(pane) {
@@ -225,7 +229,11 @@
     const current = panes();
     let keep = 1;
     while (keep < wanted.length && current[keep]?.dataset.node === wanted[keep]) keep++;
-    current.slice(keep).forEach(p => p.remove());
+    current.slice(keep).forEach(p => {
+      paneRailCleanups.get(p)?.();
+      paneRailCleanups.delete(p);
+      p.remove();
+    });
     const added = [];
     for (const id of wanted.slice(keep)) {
       const pane = makePane(id, !initial);
@@ -233,10 +241,14 @@
       if (!initial) added.push(pane);
     }
     layout();
+    stackRail?.scheduleSync();
     added.forEach(reveal);
     const last = stack.lastElementChild;
     focusPane(last, !initial);
-    if (initial) layout();
+    if (initial) {
+      layout();
+      stackRail?.scheduleSync();
+    }
     if (!wide.matches) window.scrollTo(0, 0);
     const block = route.get("block");
     if (block) revealBlock(last, block);
@@ -599,6 +611,263 @@
     });
   }
 
+  // ---- Custom archival letterpress scroll rails ----------------------------
+
+  const MIN_THUMB = 28;
+  const SCROLL_HIDE_MS = 900;
+  const EDGE_PROXIMITY_Y = 40;
+  const EDGE_PROXIMITY_X = 44;
+
+  function createScrollRail({ scroller, axis, withTicks = false }) {
+    const isX = axis === "x";
+    const rail = document.createElement("div");
+    rail.className = `zk-rail zk-rail-${axis}`;
+    rail.setAttribute("aria-hidden", "true");
+
+    const hit = document.createElement("div");
+    hit.className = "zk-rail-hit";
+
+    const track = document.createElement("div");
+    track.className = "zk-rail-track";
+
+    let ticksEl = null;
+    if (withTicks) {
+      ticksEl = document.createElement("div");
+      ticksEl.className = "zk-rail-ticks";
+      track.append(ticksEl);
+    }
+
+    const thumb = document.createElement("div");
+    thumb.className = "zk-rail-thumb";
+    track.append(thumb);
+    hit.append(track);
+    rail.append(hit);
+
+    let raf = 0;
+    let hideTimer = 0;
+    let dragging = false;
+    let dragPointerId = -1;
+    let dragStartCoord = 0;
+    let dragStartThumb = 0;
+    let thumbPos = 0;
+    let thumbSize = 0;
+    let trackLen = 0;
+    let maxScroll = 0;
+    let lastTicksKey = "";
+
+    const syncTicks = () => {
+      if (!ticksEl) return;
+      const all = panes();
+      if (all.length <= 1) {
+        if (lastTicksKey !== "") {
+          lastTicksKey = "";
+          ticksEl.replaceChildren();
+        }
+        return;
+      }
+      const widths = all.map(p => p.offsetWidth);
+      const key = widths.join(",");
+      if (key === lastTicksKey) return;
+      lastTicksKey = key;
+      const total = widths.reduce((sum, w) => sum + w, 0);
+      if (total <= 0) {
+        ticksEl.replaceChildren();
+        return;
+      }
+      let offset = 0;
+      const marks = [];
+      for (let i = 0; i < widths.length - 1; i++) {
+        offset += widths[i];
+        const tick = document.createElement("span");
+        tick.className = "zk-rail-tick";
+        tick.style.left = `${(offset / total) * 100}%`;
+        marks.push(tick);
+      }
+      ticksEl.replaceChildren(...marks);
+    };
+
+    const sync = () => {
+      raf = 0;
+      if (!wide.matches) {
+        rail.classList.remove("is-overflow", "is-scrolling", "is-near");
+        return;
+      }
+      const client = isX ? scroller.clientWidth : scroller.clientHeight;
+      const total = isX ? scroller.scrollWidth : scroller.scrollHeight;
+      const scroll = isX ? scroller.scrollLeft : scroller.scrollTop;
+      if (!isX) {
+        trackLen = Math.max(0, client - 28);
+        rail.style.setProperty("--zk-rail-h", `${trackLen}px`);
+      } else {
+        trackLen = Math.max(0, track.clientWidth);
+      }
+      maxScroll = Math.max(0, total - client);
+      const overflow = maxScroll > 1 && trackLen > 0;
+      rail.classList.toggle("is-overflow", overflow);
+      if (!overflow) {
+        if (!dragging) rail.classList.remove("is-scrolling", "is-near");
+        return;
+      }
+      thumbSize = Math.min(trackLen, Math.max(MIN_THUMB, (client / total) * trackLen));
+      const maxTravel = Math.max(0, trackLen - thumbSize);
+      thumbPos = maxScroll > 0 ? (scroll / maxScroll) * maxTravel : 0;
+      thumb.style.setProperty("--zk-size", `${thumbSize.toFixed(2)}px`);
+      thumb.style.setProperty("--zk-pos", `${thumbPos.toFixed(2)}px`);
+      if (withTicks) syncTicks();
+    };
+
+    const scheduleSync = () => {
+      if (!raf) raf = requestAnimationFrame(sync);
+    };
+
+    const bumpScrollVisible = () => {
+      rail.classList.add("is-scrolling");
+      clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => {
+        if (!dragging) rail.classList.remove("is-scrolling");
+      }, SCROLL_HIDE_MS);
+    };
+
+    const onScroll = () => {
+      scheduleSync();
+      const client = isX ? scroller.clientWidth : scroller.clientHeight;
+      const total = isX ? scroller.scrollWidth : scroller.scrollHeight;
+      if (wide.matches && total - client > 1) bumpScrollVisible();
+    };
+
+    const applyThumbPos = nextThumb => {
+      const maxTravel = Math.max(0, trackLen - thumbSize);
+      const clamped = Math.max(0, Math.min(maxTravel, nextThumb));
+      const target = maxTravel > 0 ? (clamped / maxTravel) * maxScroll : 0;
+      if (isX) scroller.scrollLeft = target;
+      else scroller.scrollTop = target;
+    };
+
+    const onPointerDown = event => {
+      if (event.button !== 0 || !rail.classList.contains("is-overflow")) return;
+      event.preventDefault();
+      sync();
+      if (maxScroll <= 1 || trackLen <= 0) return;
+      const rect = track.getBoundingClientRect();
+      const coord = isX ? event.clientX : event.clientY;
+      const local = coord - (isX ? rect.left : rect.top);
+      const maxTravel = Math.max(0, trackLen - thumbSize);
+      if (local >= thumbPos - 2 && local <= thumbPos + thumbSize + 2) {
+        dragStartThumb = thumbPos;
+      } else {
+        dragStartThumb = Math.max(0, Math.min(maxTravel, local - thumbSize / 2));
+        applyThumbPos(dragStartThumb);
+        sync();
+      }
+      dragStartCoord = coord;
+      dragging = true;
+      dragPointerId = event.pointerId;
+      clearTimeout(hideTimer);
+      rail.classList.add("is-dragging");
+      document.documentElement.classList.add("zk-rail-dragging");
+      hit.setPointerCapture(event.pointerId);
+    };
+
+    const onPointerMove = event => {
+      if (!dragging || event.pointerId !== dragPointerId) return;
+      const coord = isX ? event.clientX : event.clientY;
+      applyThumbPos(dragStartThumb + (coord - dragStartCoord));
+    };
+
+    const endDrag = event => {
+      if (!dragging || (event && event.pointerId !== dragPointerId)) return;
+      dragging = false;
+      const pid = dragPointerId;
+      dragPointerId = -1;
+      rail.classList.remove("is-dragging");
+      document.documentElement.classList.remove("zk-rail-dragging");
+      try {
+        if (pid >= 0 && hit.hasPointerCapture(pid)) hit.releasePointerCapture(pid);
+      } catch {}
+      bumpScrollVisible();
+    };
+
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    hit.addEventListener("pointerdown", onPointerDown);
+    hit.addEventListener("pointermove", onPointerMove);
+    hit.addEventListener("pointerup", endDrag);
+    hit.addEventListener("pointercancel", endDrag);
+
+    const destroy = () => {
+      if (dragging) endDrag();
+      if (raf) cancelAnimationFrame(raf);
+      clearTimeout(hideTimer);
+      scroller.removeEventListener("scroll", onScroll);
+      rail.remove();
+    };
+
+    return { rail, sync, scheduleSync, destroy };
+  }
+
+  function attachPaneRail(pane, afterEl) {
+    if (pane.querySelector(":scope > .zk-rail-y")) return;
+    const ctrl = createScrollRail({ scroller: pane, axis: "y" });
+    if (afterEl) afterEl.after(ctrl.rail);
+    else pane.prepend(ctrl.rail);
+
+    const onPaneMove = event => {
+      if (event.pointerType !== "mouse" || !wide.matches || pane.classList.contains("is-obscured")) {
+        ctrl.rail.classList.remove("is-near");
+        return;
+      }
+      const dist = pane.getBoundingClientRect().right - event.clientX;
+      ctrl.rail.classList.toggle("is-near", dist >= 0 && dist <= EDGE_PROXIMITY_Y);
+    };
+    const onPaneLeave = () => ctrl.rail.classList.remove("is-near");
+
+    pane.addEventListener("pointermove", onPaneMove, { passive: true });
+    pane.addEventListener("pointerleave", onPaneLeave);
+
+    let ro = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(ctrl.scheduleSync);
+      ro.observe(pane);
+      const article = pane.querySelector(":scope > article");
+      if (article) ro.observe(article);
+    }
+
+    ctrl.scheduleSync();
+    paneRailCleanups.set(pane, () => {
+      ro?.disconnect();
+      pane.removeEventListener("pointermove", onPaneMove);
+      pane.removeEventListener("pointerleave", onPaneLeave);
+      ctrl.destroy();
+    });
+  }
+
+  function initStackRail() {
+    const ctrl = createScrollRail({ scroller: stack, axis: "x", withTicks: true });
+    document.body.append(ctrl.rail);
+
+    const onWindowMove = event => {
+      if (event.pointerType !== "mouse" || !wide.matches) {
+        ctrl.rail.classList.remove("is-near");
+        return;
+      }
+      const inOverlay = event.target instanceof Element && event.target.closest(".zk-palette, .zk-preview");
+      const near = !inOverlay && window.innerHeight - event.clientY <= EDGE_PROXIMITY_X;
+      ctrl.rail.classList.toggle("is-near", near);
+    };
+    const clearNear = () => ctrl.rail.classList.remove("is-near");
+
+    window.addEventListener("pointermove", onWindowMove, { passive: true });
+    document.documentElement.addEventListener("pointerleave", clearNear);
+    window.addEventListener("blur", clearNear);
+
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(ctrl.scheduleSync);
+      ro.observe(stack);
+    }
+
+    ctrl.scheduleSync();
+    return ctrl;
+  }
+
   // ---- Wire up stack clicks, spine hover destination & top bar -------------
 
   stack.addEventListener("click", event => {
@@ -627,10 +896,11 @@
     else focusPane(panes()[0]);
   });
 
+  stackRail = initStackRail();
   if (homePane) decorate(homePane);
   stack.addEventListener("scroll", () => requestAnimationFrame(layout), { passive: true });
-  window.addEventListener("resize", layout);
-  wide.addEventListener("change", layout);
+  window.addEventListener("resize", () => { layout(); stackRail?.scheduleSync(); });
+  wide.addEventListener("change", () => { layout(); stackRail?.scheduleSync(); });
   window.addEventListener("hashchange", () => restore(false));
 
   initPreview();

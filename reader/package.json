@@ -1,0 +1,9 @@
+{
+  "name": "ocaml-learning-reader",
+  "private": true,
+  "dependencies": {
+    "@mathjax/mathjax-pagella-font": "4.1.3",
+    "@mathjax/src": "4.1.3",
+    "node-html-parser": "7.1.0"
+  }
+}
